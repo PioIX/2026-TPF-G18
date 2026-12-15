@@ -144,4 +144,55 @@ router.post("/grupo", async (req, res, next) => {
   } catch (error) { await connection.rollback(); next(error); } finally { connection.release(); }
 });
 
+//AGREGADO2
+router.post("/:chatId/participantes", async (req, res, next) => {
+  const chatId = Number(req.params.chatId);
+  const adminId = Number(req.body?.usuarioId);
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  if (!Number.isInteger(chatId) || chatId < 1 || !Number.isInteger(adminId) || adminId < 1 || !email) {
+    return res.status(400).json({ error: "Indicá el correo de la persona a agregar." });
+  }
+  try {
+    const [admin] = await pool.execute(
+      `SELECT 1 FROM Chats_por_Usuarios cu JOIN Chats c ON c.id_chat = cu.id_chat
+       WHERE cu.id_chat = ? AND cu.id_usuario = ? AND cu.administrador = 1 AND c.es_grupal = 1 AND c.activo = 1`,
+      [chatId, adminId]
+    );
+    if (!admin.length) return res.status(403).json({ error: "Solo el administrador del grupo puede agregar participantes." });
+    const [usuario] = await pool.execute("SELECT id_usuario FROM Usuarios_1 WHERE mail = ? AND activo = 1", [email]);
+    if (!usuario.length) return res.status(404).json({ error: "No encontramos una cuenta activa con ese correo." });
+    const nuevoId = Number(usuario[0].id_usuario);
+    const [yaEsta] = await pool.execute("SELECT 1 FROM Chats_por_Usuarios WHERE id_chat = ? AND id_usuario = ?", [chatId, nuevoId]);
+    if (yaEsta.length) return res.status(409).json({ error: "Esa persona ya está en el grupo." });
+    await pool.execute("INSERT INTO Chats_por_Usuarios (id_chat, id_usuario) VALUES (?, ?)", [chatId, nuevoId]);
+    const io = req.app.get("io");
+    io.to(`chat_${chatId}`).emit("participantes_actualizados", { chat_id: chatId });
+    io.to(`usuario_${nuevoId}`).emit("participantes_actualizados", { chat_id: chatId });
+    res.status(201).json({ ok: true });
+  } catch (error) { next(error); }
+});
+
+router.delete("/:chatId/participantes/:usuarioId", async (req, res, next) => {
+  const chatId = Number(req.params.chatId);
+  const userId = Number(req.params.usuarioId);
+  if (!Number.isInteger(chatId) || chatId < 1 || !Number.isInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: "Datos inválidos." });
+  }
+  try {
+    const [grupo] = await pool.execute("SELECT 1 FROM Chats WHERE id_chat = ? AND es_grupal = 1 AND activo = 1", [chatId]);
+    if (!grupo.length) return res.status(404).json({ error: "Grupo no encontrado." });
+    const [borrado] = await pool.execute("DELETE FROM Chats_por_Usuarios WHERE id_chat = ? AND id_usuario = ?", [chatId, userId]);
+    if (!borrado.affectedRows) return res.status(404).json({ error: "No pertenecés a este grupo." });
+    const [restantes] = await pool.execute("SELECT COUNT(*) AS total, COALESCE(SUM(administrador), 0) AS admins FROM Chats_por_Usuarios WHERE id_chat = ?", [chatId]);
+    if (Number(restantes[0].total) === 0) {
+      await pool.execute("UPDATE Chats SET activo = 0 WHERE id_chat = ?", [chatId]);
+    } else if (Number(restantes[0].admins) === 0) {
+      await pool.execute("UPDATE Chats_por_Usuarios SET administrador = 1 WHERE id_chat = ? ORDER BY fecha_union ASC LIMIT 1", [chatId]);
+    }
+    req.app.get("io").to(`chat_${chatId}`).emit("participantes_actualizados", { chat_id: chatId });
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 module.exports = router;
+//AGREGADO2
