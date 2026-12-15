@@ -22,6 +22,13 @@ module.exports = function attachChatSocket(io, pool) {
       if (rows.length) socket.join(`chat_${chatId}`);
     });
     socket.on("leave_chat", (chatId) => socket.leave(`chat_${Number(chatId)}`));
+    //AGREGADO
+    socket.on("escribiendo", ({ chat_id: chatIdValue, username } = {}) => {
+      const chatId = Number(chatIdValue);
+      if (!chatId || !socket.rooms.has(`chat_${chatId}`)) return;
+      socket.to(`chat_${chatId}`).emit("alguien_escribe", { chat_id: chatId, usuario_id: socket.userId, username });
+    });
+    //AGREGADO
     socket.on("enviar_mensaje", async ({ chat_id: chatIdValue, contenido } = {}) => {
       const chatId = Number(chatIdValue);
       const text = typeof contenido === "string" ? contenido.trim() : "";
